@@ -1,5 +1,5 @@
 ﻿<#
-  Focus Widget 2.1 — focus timer, tasks, notes, weather, crypto and a media player
+  Focus Widget 2.2 — focus timer, tasks, notes, weather, crypto and a media player
   for the Windows desktop. Style: gradient glass + liquid metal. English UI only.
 
   INSTALL / RUN
@@ -36,6 +36,9 @@ $ShowName   = 'Local\FocusWidget.Show'
 $QuitName   = 'Local\FocusWidget.Quit'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml, System.Windows.Forms, System.Drawing
+
+# remember the user's real regional settings (units, 12/24 h clock) before switching the UI to English
+$SysCulture = [System.Globalization.CultureInfo]::CurrentCulture
 
 # English everywhere: system menus, error messages and formatting must not follow the Windows display language
 try {
@@ -648,7 +651,7 @@ $CommonXaml = @'
 $MainXamlTpl = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Focus Widget" Width="380" SizeToContent="Height" Language="en-US"
+        Title="Focus Widget" Width="380" MinWidth="380" MaxWidth="380" SizeToContent="Height" Language="en-US"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True"
         FontFamily="Segoe UI" Foreground="#F2F4FF">
@@ -672,8 +675,8 @@ $MainXamlTpl = @'
     </Border>
 
     <!-- colour blobs under the glass -->
-    <Grid x:Name="Blobs" IsHitTestVisible="False">
-      <Ellipse x:Name="BlobA" Width="290" Height="290" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-120,-130,0,0">
+    <Canvas x:Name="Blobs" IsHitTestVisible="False">
+      <Ellipse x:Name="BlobA" Width="290" Height="290" Canvas.Left="-120" Canvas.Top="-130">
         <Ellipse.Fill>
           <RadialGradientBrush>
             <GradientStop Color="#757B5CFF" Offset="0"/>
@@ -682,7 +685,7 @@ $MainXamlTpl = @'
         </Ellipse.Fill>
         <Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform>
       </Ellipse>
-      <Ellipse x:Name="BlobB" Width="300" Height="300" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-130,-120">
+      <Ellipse x:Name="BlobB" Width="300" Height="300" Canvas.Right="-130" Canvas.Bottom="-120">
         <Ellipse.Fill>
           <RadialGradientBrush>
             <GradientStop Color="#661EC8FF" Offset="0"/>
@@ -691,7 +694,7 @@ $MainXamlTpl = @'
         </Ellipse.Fill>
         <Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform>
       </Ellipse>
-      <Ellipse x:Name="BlobC" Width="220" Height="220" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,260,-90,0">
+      <Ellipse x:Name="BlobC" Width="220" Height="220" Canvas.Right="-90" Canvas.Top="260">
         <Ellipse.Fill>
           <RadialGradientBrush>
             <GradientStop Color="#40FF4FD8" Offset="0"/>
@@ -700,7 +703,7 @@ $MainXamlTpl = @'
         </Ellipse.Fill>
         <Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform>
       </Ellipse>
-    </Grid>
+    </Canvas>
 
     <!-- sheen and metal rim -->
     <Border x:Name="Sheen" CornerRadius="26" IsHitTestVisible="False">
@@ -1181,7 +1184,7 @@ $CgIds = @{
 $NoteColors = @('#8B7BFF', '#3FD8B0', '#FFB44A', '#FF6F9C', '#4FB8FF', '#9AA4B8')
 
 $UseMetric = $true
-try { $UseMetric = [System.Globalization.RegionInfo]::CurrentRegion.IsMetric } catch {}
+try { $UseMetric = (New-Object System.Globalization.RegionInfo $SysCulture.Name).IsMetric } catch {}
 
 $D = @{
   tasks = New-Object System.Collections.ArrayList
@@ -1198,6 +1201,7 @@ $D = @{
   cxShow = $true; cxCoins = 'BTC, ETH, SOL'
   mediaShow = $true
   noteText = ''
+  cfgVer = 3
 }
 
 $S = @{ mode = 'focus'; running = $false; endTime = [datetime]::Now; remaining = 0.0; total = 0.0; cycle = 0 }
@@ -1214,7 +1218,7 @@ $Stickies = @{}
 
 $Inv    = [System.Globalization.CultureInfo]::InvariantCulture
 $EnUS   = [System.Globalization.CultureInfo]::GetCultureInfo('en-US')
-$Use12h = [System.Globalization.CultureInfo]::CurrentCulture.DateTimeFormat.ShortTimePattern -match 't'
+$Use12h = $SysCulture.DateTimeFormat.ShortTimePattern -match 't'
 $NbSp   = [string][char]0xA0
 
 $script:lastTip = ''
@@ -1242,6 +1246,7 @@ function Load-Data {
   if (-not (Test-Path -LiteralPath $DataFile)) { return }
   try {
     $j = [System.IO.File]::ReadAllText($DataFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    $script:loadedCfgVer = [int]$j.cfgVer
     foreach ($k in @($D.Keys)) {
       if ($k -eq 'tasks' -or $k -eq 'notes') { continue }
       $p = $j.PSObject.Properties[$k]
@@ -1998,7 +2003,7 @@ function Start-Fetch([string]$ch, [string]$url, [string]$stage) {
   $c = $Net[$ch]
   $wc = New-Object System.Net.WebClient
   $wc.Encoding = [System.Text.Encoding]::UTF8
-  $wc.Headers.Add('User-Agent', 'FocusWidget/2.0 (Windows desktop widget)')
+  $wc.Headers.Add('User-Agent', 'FocusWidget/2.2 (Windows desktop widget)')
   $c.client = $wc
   $c.stage = $stage
   $c.started = [datetime]::Now
@@ -2628,10 +2633,15 @@ function Set-Mini([bool]$on, [bool]$anchor = $true) {
   $ui.CapsulePanel.Visibility = Vis $on
   if ($on) {
     $ui.Body.Margin = Th 14 6 8 6
+    $window.MinWidth = 0
+    $window.MaxWidth = [double]::PositiveInfinity
     $window.ClearValue([System.Windows.FrameworkElement]::WidthProperty)
     $window.SizeToContent = [System.Windows.SizeToContent]::WidthAndHeight
   } else {
     $ui.Body.Margin = Th 22 16 22 20
+    $window.SizeToContent = [System.Windows.SizeToContent]::Manual
+    $window.MinWidth = 380
+    $window.MaxWidth = 380
     $window.Width = 380
     $window.SizeToContent = [System.Windows.SizeToContent]::Height
   }
@@ -2786,7 +2796,13 @@ function Add-PlaceholderToggle($box, $placeholder) {
 # ─────────────────────────────── startup ───────────────────────────────
 
 try {
+  $script:loadedCfgVer = 0
   Load-Data
+  if ($script:loadedCfgVer -lt 3) {
+    $D.wxUnitF = (-not $UseMetric)
+    $D.cfgVer = 3
+    if (Test-Path -LiteralPath $WxCache) { Remove-Item -LiteralPath $WxCache -Force -ErrorAction SilentlyContinue }
+  }
 
   $window = [System.Windows.Markup.XamlReader]::Parse($Xaml)
   $ui = @{}
